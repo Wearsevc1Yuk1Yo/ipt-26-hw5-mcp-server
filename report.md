@@ -289,9 +289,304 @@
 
 
 ## 8. Контейнер на ВМ
+Сам Dockerfile находится в репозитории: [`starter/Dockerfile`](starter/Dockerfile).
 
-- Мои команды сборки и запуска:
-- Вывод одного сеанса на ВМ: `docker ps`, список инструментов и вызов поиска с результатом:
+В нём используется базовый образ `python:3.14-slim`, устанавливаются зависимости из `requirements.txt`, копируются файлы сервера и расписания, объявляется порт контейнера `8000`. 
+
+Файл `.dockerignore`, исключающий ненужные файлы из контекста сборки: [`starter/.dockerignore`](starter/.dockerignore).
+- _Мои команды сборки и запуска:_\
+    Команда сборки Docker-образа:\
+    ``sudo docker build -t clubs-mcp:1.0 .``\
+    Команда запуска контейнера:
+    ```
+    sudo docker run -d \
+    --name clubs-mcp \
+    -p 127.0.0.1:8000:8000 \
+    clubs-mcp:1.0
+    ```
+    Порт контейнера опубликован на локальном интерфейсе виртуальной машины 127.0.0.1:8000, MCP-сервер внутри контейнера слушает 0.0.0.0:8000.
+- _Вывод одного сеанса на ВМ: `docker ps`, список инструментов и вызов поиска с результатом:_
+
+    Команда:
+    ``sudo docker ps``\
+    Вывод (результат):
+
+    ```text
+    CONTAINER ID   IMAGE           COMMAND                  CREATED          STATUS          PORTS                      NAMES
+    3e0a61a1c69c   clubs-mcp:1.0   "python server.py --…"   10 seconds ago   Up 10 seconds   127.0.0.1:8000->8000/tcp   clubs-mcp
+    ```
+
+    __Проверка логов сервера.__\
+    Команда:\
+    ``sudo docker logs clubs-mcp``
+
+    Вывод (результат):
+    ```
+    INFO:     Started server process [1]
+    INFO:     Waiting for application startup.
+    StreamableHTTP session manager started
+    INFO:     Application startup complete.
+    INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+    ```
+
+    Логи подтверждают, что приложение успешно запустилось внутри контейнера и слушает 0.0.0.0:8000.
+
+    __Проверка доступности HTTP-сервера.__\
+    Команда:\
+    ``curl -i http://127.0.0.1:8000/healthz``
+
+    Вывод (результат):
+    ```
+    HTTP/1.1 200 OK
+    date: Sat, 19 Dec 2026 22:56:56 GMT
+    server: uvicorn
+    content-length: 15
+    content-type: application/json
+    ```
+    Тело ответа:\
+    ``{"status":"ok"}``
+
+    Маршрут /healthz вернул HTTP 200, что подтверждает доступность HTTP-сервера через опубликованный порт ВМ.
+
+    __Инициализация MCP-клиента__\
+    Команда:
+    ```
+    curl --include \
+        http://127.0.0.1:8000/mcp \
+        -H 'Content-Type: application/json' \
+        -H 'Accept: application/json, text/event-stream' \
+        -d '{
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {
+                "name": "homework-client",
+                "version": "1.0.0"
+            }
+        }
+    }'
+    ```
+    Вывод (результат):
+    ```
+    HTTP/1.1 200 OK
+
+    {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "capabilities": {
+            "prompts": {"listChanged": false},
+            "resources": {"listChanged": false, "subscribe": false},
+            "tools": {"listChanged": false}
+            },
+            "protocolVersion": "2025-11-25",
+            "serverInfo": {
+            "name": "Клубное расписание",
+            "version": "0.1.0"
+            }
+        }
+    }
+    ```
+    Сервер согласовал версию протокола MCP 2025-11-25.
+
+    __Уведомление о завершении инициализации__\
+    Команда:
+    ```
+    curl --include \
+    http://127.0.0.1:8000/mcp \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -H 'MCP-Protocol-Version: 2025-11-25' \
+    -d '{
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    }'
+    ```
+    Вывод (результат):\
+    ``HTTP/1.1 202 Accepted``
+
+    __Получение списка инструментов на ВМ__\
+    Команда:
+    ```
+    curl --include \
+    http://127.0.0.1:8000/mcp \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -H 'MCP-Protocol-Version: 2025-11-25' \
+    -d '{
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": {}
+    }'
+    ```
+    Вывод (результат):
+    ```
+    HTTP/1.1 200 OK
+
+    {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+            "tools": [
+                {
+                    "description": "Проверить связь с сервером",
+                    "inputSchema": {
+                    "properties": {},
+                    "type": "object",
+                    "title": "pingArguments"
+                    },
+                    "name": "ping",
+                    "outputSchema": {
+                    "properties": {
+                        "result": {
+                        "title": "Result",
+                        "type": "string"
+                        }
+                    },
+                    "required": ["result"],
+                    "type": "object",
+                    "title": "pingOutput"
+                    }
+                },
+                {
+                    "description": "Найти аудиторию клуба по точному идентификатору",
+                    "inputSchema": {
+                    "properties": {
+                        "club_id": {
+                        "title": "Club Id",
+                        "type": "string"
+                        }
+                    },
+                    "required": ["club_id"],
+                    "type": "object",
+                    "title": "lookup_club_roomArguments"
+                    },
+                    "name": "lookup_club_room",
+                    "outputSchema": {
+                    "properties": {
+                        "result": {
+                        "title": "Result",
+                        "type": "string"
+                        }
+                    },
+                    "required": ["result"],
+                    "type": "object",
+                    "title": "lookup_club_roomOutput"
+                    }
+                }
+            ]
+        }
+    }
+    ```
+    Сервер успешно вернул два инструмента: ping и lookup_club_room.
+
+    ** В inputSchema инструмента lookup_club_room указан обязательный аргумент club_id типа string. Знчит, клиент должен передавать идентификатор клуба в виде строки.
+
+    __Вызов поиска для идентификатора orbit на ВМ__\
+    Команда:
+    ```
+    curl --include \
+    http://127.0.0.1:8000/mcp \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -H 'MCP-Protocol-Version: 2025-11-25' \
+    -d '{
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+            "name": "lookup_club_room",
+            "arguments": {
+                "club_id": "orbit"
+            }
+        }
+    }'
+    ```
+    Вывод (результат):
+    ```
+    HTTP/1.1 200 OK
+
+    {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+            "content": [
+            {
+                "text": "Б-204",
+                "type": "text"
+            }
+            ],
+            "isError": false,
+            "structuredContent": {
+            "result": "Б-204"
+            }
+        }
+    }
+    ```
+    Результат поиска: Б-204.
+
+    Инструмент успешно нашёл клуб orbit и вернул номер аудитории. Значение isError равно false, следовательно, вызов завершился без ошибки.
+
+    __Доп проверка id ORBIT на ВМ__\
+    Команда:
+    ```
+    curl --include \
+    http://127.0.0.1:8000/mcp \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -H 'MCP-Protocol-Version: 2025-11-25' \
+    -d '{
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+            "name": "lookup_club_room",
+            "arguments": {
+                "club_id": "ORBIT"
+            }
+        }
+    }'
+    ```
+    Вывод (результат):
+    ```
+    HTTP/1.1 200 OK
+
+    {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+            "content": [
+            {
+                "text": "Клуб не найден",
+                "type": "text"
+            }
+            ],
+            "isError": false,
+            "structuredContent": {
+            "result": "Клуб не найден"
+            }
+        }
+    }
+    ```
+    Результат: Клуб не найден.
+
+    То есть доп проверка подтвердила, что поиск учитывает регистр символов. Вызов инструмента завершился успешно, isError равно false.
+
+### Вывод
+
+MCP-сервер упакован в Docker-образ и запущен в контейнере на виртуальной машине (Yandex Cloud из дз-4).
+
+Команда docker ps подтвердила работу контейнера clubs-mcp. По логам видно, что Uvicorn принимает соединения на 0.0.0.0:8000, а опубликованный порт ВМ привязан к 127.0.0.1:8000.
+
+Проверка /healthz вернула HTTP 200. Инициализация MCP-клиента прошла успешно. Запрос tools/list подтвердил наличие инструментов ping и lookup_club_room.
+
+При вызове инструмента поиска непосредственно на ВМ для идентификатора orbit была получена аудитория Б-204. Доп проверка ORBIT вернула Клуб не найден, при этом оба вызова завершились без ошибки инструмента.
+
+Так, проверена работа MCP-сервера в Docker-контейнере на виртуальной машине.
 
 ## 10. Вопрос ассистенту
 
